@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.paginator import Paginator
 from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
@@ -43,17 +44,29 @@ def get_visible_post_or_404(post_id, user):
     return post
 
 
-class IndexListView(ListView):
-    template_name = 'blog/index.html'
+class PostListView(ListView):
+    """Базовый список постов с постраничным выводом."""
+
     paginate_by = POSTS_PER_PAGE
+
+    def paginate_queryset(self, queryset, page_size):
+        paginator = Paginator(queryset, page_size)
+        page_obj = paginator.get_page(self.request.GET.get('page'))
+        return (
+            paginator, page_obj, page_obj.object_list,
+            page_obj.has_other_pages()
+        )
+
+
+class IndexListView(PostListView):
+    template_name = 'blog/index.html'
 
     def get_queryset(self):
         return get_published_posts()
 
 
-class CategoryListView(ListView):
+class CategoryListView(PostListView):
     template_name = 'blog/category.html'
-    paginate_by = POSTS_PER_PAGE
 
     def get_queryset(self):
         self.category = get_object_or_404(
@@ -67,9 +80,8 @@ class CategoryListView(ListView):
         return context
 
 
-class ProfileListView(ListView):
+class ProfileListView(PostListView):
     template_name = 'blog/profile.html'
-    paginate_by = POSTS_PER_PAGE
 
     def get_queryset(self):
         self.profile = get_object_or_404(
@@ -133,10 +145,13 @@ class PostAuthorMixin(LoginRequiredMixin):
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
-        post = get_object_or_404(Post, pk=kwargs['post_id'])
-        if post.author != request.user:
-            return redirect('blog:post_detail', post_id=post.pk)
+        self.post = get_object_or_404(Post, pk=kwargs['post_id'])
+        if self.post.author != request.user:
+            return redirect('blog:post_detail', post_id=self.post.pk)
         return super().dispatch(request, *args, **kwargs)
+
+    def get_object(self, queryset=None):
+        return self.post
 
 
 class PostUpdateView(PostAuthorMixin, UpdateView):
@@ -177,12 +192,15 @@ class CommentAuthorMixin(LoginRequiredMixin):
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
-        comment = get_object_or_404(
+        self.comment = get_object_or_404(
             Comment, pk=kwargs['comment_id'], post_id=kwargs['post_id']
         )
-        if comment.author != request.user:
+        if self.comment.author != request.user:
             return redirect('blog:post_detail', post_id=kwargs['post_id'])
         return super().dispatch(request, *args, **kwargs)
+
+    def get_object(self, queryset=None):
+        return self.comment
 
     def get_success_url(self):
         return reverse('blog:post_detail', args=(self.kwargs['post_id'],))
